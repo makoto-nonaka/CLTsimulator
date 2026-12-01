@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <title>Central Limit Theorem Simulator</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 24px; line-height: 1.5; }
+    h1 { font-size: 1.5rem; margin-bottom: 0.3rem; }
+    .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin: 18px 0; padding: 14px; border: 1px solid #ddd; border-radius: 12px; }
+    label { display: block; font-weight: 600; }
+    input, select, button { width: 100%; padding: 8px; margin-top: 4px; font-size: 1rem; }
+    button { cursor: pointer; }
+    .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 24px; }
+    canvas { width: 100%; height: 330px; border: 1px solid #ddd; border-radius: 12px; }
+    .stats { margin: 14px 0; padding: 10px 14px; background: #f7f7f7; border-radius: 10px; }
+    .note { color: #555; font-size: 0.95rem; }
+  </style>
+</head>
+<body>
+  <h1>Non-normal Population から標本平均の標本分布へ</h1>
+  <p class="note">
+    母集団分布が正規分布でなくても、サンプルサイズ n が大きくなると、標本平均の sampling distribution は近似的に正規分布に近づくことを確認するシミュレーターです。
+  </p>
+
+  <div class="controls">
+    <div>
+      <label>母集団分布</label>
+      <select id="dist">
+        <option value="exponential">右に歪んだ分布：Exponential</option>
+        <option value="uniform">一様分布：Uniform</option>
+        <option value="bernoulli">二値分布：Bernoulli</option>
+        <option value="bimodal">二峰性分布：Bimodal</option>
+        <option value="chisq">強い右歪み：Chi-square(df=2)</option>
+      </select>
+    </div>
+    <div>
+      <label>サンプルサイズ n</label>
+      <input id="n" type="range" min="1" max="200" value="30">
+      <span id="nValue">30</span>
+    </div>
+    <div>
+      <label>標本抽出の回数</label>
+      <select id="reps">
+        <option value="200">200</option>
+        <option value="1000" selected>1000</option>
+        <option value="5000">5000</option>
+        <option value="10000">10000</option>
+      </select>
+    </div>
+    <div>
+      <label>ヒストグラムの階級数</label>
+      <input id="bins" type="range" min="10" max="80" value="35">
+      <span id="binsValue">35</span>
+    </div>
+    <div>
+      <label>&nbsp;</label>
+      <button onclick="runSimulation()">シミュレーション実行</button>
+    </div>
+  </div>
+
+  <div class="stats" id="stats"></div>
+
+  <div class="charts">
+    <div>
+      <h2>母集団分布</h2>
+      <canvas id="population"></canvas>
+    </div>
+    <div>
+      <h2>標本平均の sampling distribution</h2>
+      <canvas id="means"></canvas>
+    </div>
+  </div>
+
+<script>
+const nSlider = document.getElementById("n");
+const binsSlider = document.getElementById("bins");
+nSlider.oninput = () => document.getElementById("nValue").textContent = nSlider.value;
+binsSlider.oninput = () => document.getElementById("binsValue").textContent = binsSlider.value;
+
+function randn() {
+  let u = 0, v = 0;
+  while (u === 0) u = Math.random();
+  while (v === 0) v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+function samplePopulation(type) {
+  if (type === "exponential") return -Math.log(1 - Math.random());
+  if (type === "uniform") return Math.random();
+  if (type === "bernoulli") return Math.random() < 0.25 ? 1 : 0;
+  if (type === "bimodal") return Math.random() < 0.5 ? randn() * 0.45 - 2 : randn() * 0.45 + 2;
+  if (type === "chisq") {
+    const z1 = randn(), z2 = randn();
+    return z1*z1 + z2*z2;
+  }
+  return Math.random();
+}
+
+function mean(arr) {
+  return arr.reduce((a,b) => a + b, 0) / arr.length;
+}
+function sd(arr) {
+  const m = mean(arr);
+  return Math.sqrt(arr.reduce((s,x) => s + (x - m) ** 2, 0) / arr.length);
+}
+
+function histogram(data, bins) {
+  const min = Math.min(...data), max = Math.max(...data);
+  const width = (max - min) / bins || 1;
+  const counts = Array(bins).fill(0);
+  for (const x of data) {
+    let i = Math.floor((x - min) / width);
+    if (i >= bins) i = bins - 1;
+    if (i < 0) i = 0;
+    counts[i]++;
+  }
+  return {min, max, width, counts};
+}
+
+function normalPDF(x, mu, sigma) {
+  return Math.exp(-0.5 * ((x - mu) / sigma) ** 2) / (sigma * Math.sqrt(2 * Math.PI));
+}
+
+function drawHistogram(canvasId, data, bins, options = {}) {
+  const canvas = document.getElementById(canvasId);
+  const ctx = canvas.getContext("2d");
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = canvas.clientWidth * dpr;
+  canvas.height = canvas.clientHeight * dpr;
+  ctx.scale(dpr, dpr);
+
+  const W = canvas.clientWidth, H = canvas.clientHeight;
+  ctx.clearRect(0, 0, W, H);
+
+  const padL = 45, padR = 18, padT = 18, padB = 42;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const hist = histogram(data, bins);
+  const maxCount = Math.max(...hist.counts);
+
+  ctx.strokeStyle = "#222";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(padL, padT);
+  ctx.lineTo(padL, padT + plotH);
+  ctx.lineTo(padL + plotW, padT + plotH);
+  ctx.stroke();
+
+  ctx.fillStyle = "#9bbce3";
+  hist.counts.forEach((c, i) => {
+    const x = padL + i * plotW / bins;
+    const barW = plotW / bins - 1;
+    const barH = c / maxCount * plotH;
+    ctx.fillRect(x, padT + plotH - barH, barW, barH);
+  });
+
+  if (options.normalOverlay) {
+    const mu = mean(data), sigma = sd(data);
+    const scale = data.length * hist.width;
+    ctx.strokeStyle = "#d24b4b";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = 0; i <= 300; i++) {
+      const xVal = hist.min + (hist.max - hist.min) * i / 300;
+      const expected = normalPDF(xVal, mu, sigma) * scale;
+      const x = padL + (xVal - hist.min) / (hist.max - hist.min) * plotW;
+      const y = padT + plotH - expected / maxCount * plotH;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = "#222";
+  ctx.font = "12px system-ui";
+  ctx.fillText(hist.min.toFixed(2), padL, H - 14);
+  ctx.fillText(hist.max.toFixed(2), padL + plotW - 35, H - 14);
+  ctx.fillText("frequency", 6, padT + 12);
+}
+
+function runSimulation() {
+  const type = document.getElementById("dist").value;
+  const n = Number(document.getElementById("n").value);
+  const reps = Number(document.getElementById("reps").value);
+  const bins = Number(document.getElementById("bins").value);
+
+  const population = Array.from({length: 20000}, () => samplePopulation(type));
+  const sampleMeans = [];
+
+  for (let r = 0; r < reps; r++) {
+    let s = 0;
+    for (let i = 0; i < n; i++) s += samplePopulation(type);
+    sampleMeans.push(s / n);
+  }
+
+  const popMean = mean(population), popSd = sd(population);
+  const meansMean = mean(sampleMeans), meansSd = sd(sampleMeans);
+  const theoreticalSE = popSd / Math.sqrt(n);
+
+  document.getElementById("stats").innerHTML =
+    `<strong>結果</strong><br>
+    母平均の近似値 μ = ${popMean.toFixed(3)}、母標準偏差の近似値 σ = ${popSd.toFixed(3)}<br>
+    標本平均の平均 = ${meansMean.toFixed(3)}、標本平均の標準偏差 = ${meansSd.toFixed(3)}<br>
+    理論上の standard error ≈ σ/√n = ${theoreticalSE.toFixed(3)}<br>
+    <span class="note">赤線は、標本平均の分布に重ねた正規分布の近似曲線です。</span>`;
+
+  drawHistogram("population", population, bins);
+  drawHistogram("means", sampleMeans, bins, {normalOverlay: true});
+}
+
+runSimulation();
+</script>
+</body>
+</html>
